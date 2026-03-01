@@ -1,0 +1,10 @@
+{
+  "packages": {
+    "wingetIds": [
+      "7zip.7zip",
+      "Git.Git",
+      "Microsoft.PowerShell",
+      "Microsoft.VisualStudioCode"
+    ]
+  }
+}
