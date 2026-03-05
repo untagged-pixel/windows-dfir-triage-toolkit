@@ -116,7 +116,7 @@ Lookback: last $Hours hours (since $($since.ToString("s")))
 From meta\highlights.txt:
 - 
 
-## Timeline (UTC/local as used)
+## Timeline
 - 
 
 ## Scope / Impact
@@ -150,52 +150,59 @@ Safe-Text "LocalUsers" (Join-Path $sysDir "local-users.txt") { if (Get-Command G
 Safe-Text "LocalGroups" (Join-Path $sysDir "local-groups.txt") { if (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue) { Get-LocalGroup | Sort-Object Name | Format-Table -AutoSize } else { "Get-LocalGroup not available." } }
 Safe-Text "WhoAmI" (Join-Path $sysDir "whoami_all.txt") { whoami /all }
 
-# Processes (CSV)
+# Processes
 try {
     Get-Process | Sort-Object ProcessName |
         Select-Object Name,Id,CPU,StartTime,Path,Company,ProductVersion |
         Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $procDir "processes.csv") -Force
-} catch {
-    ("ERROR processes: {0}" -f $_.Exception.Message) | Out-File (Join-Path $procDir "processes.csv") -Encoding UTF8 -Force
-}
+} catch { }
 
-# DFIR-grade: process parent PID + binary hash + signature (best-effort)
+# DFIR process info: parent PID + hash + signature
+$cim = @()
+try {
+    $cim = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine
+} catch { }
+
 try {
     $out = Join-Path $procDir "process-binaries.csv"
-    $cim = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine
-
     $rows = foreach ($p in $cim) {
-        $path = $p.ExecutablePath
+        $pathExe = $p.ExecutablePath
         $hash = $null
         $sig  = $null
-        if ($path -and (Test-Path -LiteralPath $path)) {
-            try { $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path -ErrorAction Stop).Hash } catch { }
-            try { $sig  = (Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop).Status } catch { }
+        if ($pathExe -and (Test-Path -LiteralPath $pathExe)) {
+            try { $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $pathExe -ErrorAction Stop).Hash } catch { }
+            try { $sig  = (Get-AuthenticodeSignature -LiteralPath $pathExe -ErrorAction Stop).Status } catch { }
         }
         [pscustomobject]@{
             ProcessId        = $p.ProcessId
             ParentProcessId  = $p.ParentProcessId
             Name             = $p.Name
-            ExecutablePath   = $path
+            ExecutablePath   = $pathExe
             SignatureStatus  = $sig
             SHA256           = $hash
             CommandLine      = $p.CommandLine
         }
     }
-
     $rows | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $out -Force
-} catch {
-    ("ERROR process-binaries: {0}" -f $_.Exception.Message) | Out-File (Join-Path $procDir "process-binaries.csv") -Encoding UTF8 -Force
-}
+} catch { }
+
+# Suspicious PowerShell flags
+try {
+    $out = Join-Path $procDir "powershell-suspicious.csv"
+    $hits = $cim | Where-Object {
+        ($_.Name -match '^(powershell|pwsh)\.exe$') -and
+        ($_.CommandLine -match '(-enc\b|/enc\b|-encodedcommand\b|-nop\b|-noprofile\b|-w\b\s*hidden|-windowstyle\b\s*hidden|-executionpolicy\b\s*bypass)')
+    } | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine
+
+    $hits | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $out -Force
+} catch { }
 
 # Services (quiet)
 try {
     Get-Service -ErrorAction SilentlyContinue | Sort-Object Status,Name |
         Select-Object Status,Name,DisplayName,StartType |
         Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $procDir "services.csv") -Force
-} catch {
-    ("ERROR services: {0}" -f $_.Exception.Message) | Out-File (Join-Path $procDir "services.csv") -Encoding UTF8 -Force
-}
+} catch { }
 
 # Scheduled tasks
 Safe-Text "ScheduledTasks" (Join-Path $persDir "scheduled-tasks.txt") {
@@ -219,6 +226,41 @@ Safe-Text "RunKeys" (Join-Path $persDir "run-keys.txt") {
     }
 }
 
+# Persistence heuristics
+try {
+    $out = Join-Path $persDir "persistence-suspicious.txt"
+    "Suspicious persistence hints" | Out-File $out -Encoding UTF8 -Force
+    "" | Out-File $out -Append
+
+    $patterns = @(
+        'AppData\\Roaming',
+        'AppData\\Local\\Temp',
+        '\\Windows\\Temp',
+        '\\Users\\Public\\',
+        '\.ps1\b',
+        '\.vbs\b',
+        '\.js\b',
+        '\.hta\b',
+        '\.scr\b',
+        'powershell(\.exe)?\b.*(-enc\b|-encodedcommand\b|-nop\b|-w\b\s*hidden|-executionpolicy\b\s*bypass)',
+        'rundll32\b',
+        'regsvr32\b',
+        'mshta\b',
+        'wscript\b|cscript\b'
+    )
+
+    $rk = Get-Content (Join-Path $persDir "run-keys.txt") -ErrorAction SilentlyContinue
+    $st = Get-Content (Join-Path $persDir "scheduled-tasks.txt") -ErrorAction SilentlyContinue
+    $all = @($rk + $st) -join "`n"
+
+    foreach ($pat in $patterns) {
+        $m = [regex]::Matches($all,$pat,'IgnoreCase')
+        if ($m.Count -gt 0) {
+            ("Pattern: {0}  Hits: {1}" -f $pat,$m.Count) | Out-File $out -Append
+        }
+    }
+} catch { }
+
 # Network
 Safe-Text "IPConfigAll" (Join-Path $netDir "ipconfig_all.txt") { ipconfig /all }
 Safe-Text "Routes" (Join-Path $netDir "route_print.txt") { route print }
@@ -238,7 +280,7 @@ Safe-Text "FirewallProfiles" (Join-Path $netDir "firewall_profiles.txt") {
     if (Get-Command Get-NetFirewallProfile -ErrorAction SilentlyContinue) { Get-NetFirewallProfile | Format-List * } else { "Get-NetFirewallProfile not available." }
 }
 
-# Installed programs (best-effort)
+# Installed programs
 Safe-Text "InstalledPrograms" (Join-Path $swDir "installed-programs.txt") {
     $paths = @(
         "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*",
@@ -282,7 +324,19 @@ $hi = Join-Path $metaDir "highlights.txt"
 "Generated: $(Get-Date -Format s)" | Out-File $hi -Append -Encoding UTF8
 "" | Out-File $hi -Append -Encoding UTF8
 
+try {
+    $psHits = (Import-Csv (Join-Path $procDir "powershell-suspicious.csv") -ErrorAction SilentlyContinue).Count
+    "Suspicious PowerShell hits: $psHits" | Out-File $hi -Append -Encoding UTF8
+} catch { }
+
+try {
+    if (Test-Path (Join-Path $persDir "persistence-suspicious.txt")) {
+        "Persistence heuristic report: persistence\persistence-suspicious.txt" | Out-File $hi -Append -Encoding UTF8
+    }
+} catch { }
+
 if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
+    "" | Out-File $hi -Append -Encoding UTF8
     "Top RemoteAddress (by connection count):" | Out-File $hi -Append -Encoding UTF8
     Get-NetTCPConnection |
         Where-Object { $_.State -in @("Established","SynSent") -and $_.RemoteAddress -notin @("0.0.0.0","::","127.0.0.1","::1") } |
@@ -313,8 +367,7 @@ if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
     } else {
         "(none)" | Out-File $hi -Append -Encoding UTF8
     }
-    "" | Out-File $hi -Append -Encoding UTF8
-}
+} 
 
 "Event hits (last $Hours hours):" | Out-File $hi -Append -Encoding UTF8
 foreach ($id in @(4624,4625)) {
@@ -354,7 +407,7 @@ foreach ($ln in @("Security","System","Application")) {
     }
 }
 
-# Hash inventory (exclude destination file)
+# Hash inventory
 Write-Info "Hashing collected files"
 try {
     $hashOut = Join-Path $metaDir "sha256.csv"
