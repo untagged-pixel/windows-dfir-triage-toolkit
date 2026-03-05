@@ -2,6 +2,7 @@
 param()
 
 Set-StrictMode -Version Latest
+$ErrorActionPreference = "Continue"
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -13,12 +14,31 @@ function Get-LatestTriageFolder {
     Get-ChildItem $base -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
 
+function New-CaseId {
+    param([string]$Prefix = "IR")
+    $d = Get-Date -Format "yyyyMMdd"
+    $base = "C:\Lab\triage"
+    $n = 1
+    if (Test-Path $base) {
+        $existing = Get-ChildItem $base -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match "^$Prefix-$d-\d{3}_" } |
+            Select-Object -ExpandProperty Name
+        if ($existing) {
+            $nums = $existing | ForEach-Object {
+                if ($_ -match "^$Prefix-$d-(\d{3})_") { [int]$matches[1] } else { $null }
+            } | Where-Object { $_ -ne $null }
+            if ($nums) { $n = ($nums | Measure-Object -Maximum).Maximum + 1 }
+        }
+    }
+    "{0}-{1}-{2:000}" -f $Prefix, $d, $n
+}
+
 while ($true) {
     Clear-Host
     Write-Host "SOC Tools"
     Write-Host "1) Site tools menu (existing)"
-    Write-Host "2) Run endpoint triage pack"
-    Write-Host "3) Open latest triage highlights"
+    Write-Host "2) Run triage (auto CaseId, 24h, Zip, BrowserArtifacts) + open notes"
+    Write-Host "3) Open latest highlights"
     Write-Host "4) Open latest case notes"
     Write-Host "5) Git status (repo)"
     Write-Host "6) Git commit + push (quick)"
@@ -30,40 +50,42 @@ while ($true) {
             $st = Join-Path $here "site-tools.ps1"
             if (Test-Path $st) { & $st } else { Write-Host "Missing: $st"; Pause }
         }
-        "2" {
-            $case = Read-Host "CaseId (blank ok, e.g. IR-20260305-001)"
-            $zip  = Read-Host "Zip output? (y/n)"
-            $args = @("-Hours","24")
-            if ($zip -match '^(y|yes)$') { $args += "-Zip" }
-            if ($case) { $args += @("-CaseId",$case) }
 
-            & (Join-Path $here "triage-pack.ps1") @args
+        "2" {
+            $case = New-CaseId
+            Write-Host "[*] CaseId: $case"
+            $triage = Join-Path $here "triage-pack.ps1"
+            if (!(Test-Path $triage)) { Write-Host "Missing: $triage"; Pause; break }
+
+            & $triage -Hours 24 -Zip -CaseId $case -BrowserArtifacts
+
+            $latest = Get-LatestTriageFolder
+            if ($latest) {
+                $hi = Join-Path $latest.FullName "meta\highlights.txt"
+                $cn = Join-Path $latest.FullName "meta\case-notes.md"
+                if (Test-Path $hi) { notepad $hi }
+                if (Test-Path $cn) { notepad $cn }
+            }
             Pause
         }
+
         "3" {
             $latest = Get-LatestTriageFolder
-            if ($latest) {
-                notepad (Join-Path $latest.FullName "meta\highlights.txt")
-            } else {
-                Write-Host "No triage bundles found in C:\Lab\triage"
-                Pause
-            }
+            if ($latest) { notepad (Join-Path $latest.FullName "meta\highlights.txt") } else { Write-Host "No triage bundles found in C:\Lab\triage"; Pause }
         }
+
         "4" {
             $latest = Get-LatestTriageFolder
-            if ($latest) {
-                notepad (Join-Path $latest.FullName "meta\case-notes.md")
-            } else {
-                Write-Host "No triage bundles found in C:\Lab\triage"
-                Pause
-            }
+            if ($latest) { notepad (Join-Path $latest.FullName "meta\case-notes.md") } else { Write-Host "No triage bundles found in C:\Lab\triage"; Pause }
         }
+
         "5" {
             Push-Location (Split-Path -Parent $here)
             git status
             Pop-Location
             Pause
         }
+
         "6" {
             $msg = Read-Host "Commit message"
             if (-not $msg) { Write-Host "No message. Aborting."; Pause; break }
@@ -74,6 +96,7 @@ while ($true) {
             Pop-Location
             Pause
         }
+
         "0" { break }
         default { Pause }
     }
