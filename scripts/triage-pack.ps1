@@ -2,11 +2,9 @@
 triage-pack.ps1
 Windows Endpoint Triage Collection (Win10/11 + Server)
 
-Collects first-pass host/process/network/persistence/event-log artifacts into a timestamped folder.
-
 Usage:
   .\triage-pack.ps1
-  .\triage-pack.ps1 -OutDir C:\Lab\triage -Hours 24 -Zip
+  .\triage-pack.ps1 -OutDir C:\Lab\triage -Hours 24 -Zip -CaseId IR-20260305-001
 #>
 
 [CmdletBinding()]
@@ -51,11 +49,14 @@ function Safe-Text {
 
 $hostName = $env:COMPUTERNAME
 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+
 if ([string]::IsNullOrWhiteSpace($CaseId)) {
     $root = Join-Path $OutDir ("{0}_{1}" -f $hostName, $stamp)
 } else {
     $root = Join-Path $OutDir ("{0}_{1}_{2}" -f $CaseId, $hostName, $stamp)
-}$metaDir = Join-Path $root "meta"
+}
+
+$metaDir = Join-Path $root "meta"
 $sysDir  = Join-Path $root "system"
 $netDir  = Join-Path $root "network"
 $evtDir  = Join-Path $root "events"
@@ -81,6 +82,7 @@ if (-not $isAdmin) { Write-Warn "Not running as Administrator. Some data may be 
 
 @"
 Triage Pack
+CaseId: $CaseId
 Host: $hostName
 User: $env:USERNAME
 Domain: $env:USERDOMAIN
@@ -90,7 +92,7 @@ LookbackHours: $Hours
 Since: $($since.ToString("s"))
 "@ | Out-File (Join-Path $metaDir "run-info.txt") -Encoding UTF8 -Force
 
-# Case notes template (lab/IR workflow)
+# Case notes template
 $caseNotes = Join-Path $metaDir "case-notes.md"
 if (!(Test-Path $caseNotes)) {
 @"
@@ -133,6 +135,7 @@ From meta\highlights.txt:
 - ZIP (if created): $($root + ".zip")
 "@ | Set-Content -Path $caseNotes -Encoding UTF8
 }
+
 # System identity and OS info
 Safe-Text "systeminfo" (Join-Path $sysDir "systeminfo.txt") { systeminfo }
 Safe-Text "Get-ComputerInfo" (Join-Path $sysDir "computerinfo.txt") { Get-ComputerInfo | Format-List * }
@@ -147,13 +150,42 @@ Safe-Text "LocalUsers" (Join-Path $sysDir "local-users.txt") { if (Get-Command G
 Safe-Text "LocalGroups" (Join-Path $sysDir "local-groups.txt") { if (Get-Command Get-LocalGroup -ErrorAction SilentlyContinue) { Get-LocalGroup | Sort-Object Name | Format-Table -AutoSize } else { "Get-LocalGroup not available." } }
 Safe-Text "WhoAmI" (Join-Path $sysDir "whoami_all.txt") { whoami /all }
 
-# Processes
+# Processes (CSV)
 try {
     Get-Process | Sort-Object ProcessName |
         Select-Object Name,Id,CPU,StartTime,Path,Company,ProductVersion |
         Export-Csv -NoTypeInformation -Encoding UTF8 -Path (Join-Path $procDir "processes.csv") -Force
 } catch {
     ("ERROR processes: {0}" -f $_.Exception.Message) | Out-File (Join-Path $procDir "processes.csv") -Encoding UTF8 -Force
+}
+
+# DFIR-grade: process parent PID + binary hash + signature (best-effort)
+try {
+    $out = Join-Path $procDir "process-binaries.csv"
+    $cim = Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine
+
+    $rows = foreach ($p in $cim) {
+        $path = $p.ExecutablePath
+        $hash = $null
+        $sig  = $null
+        if ($path -and (Test-Path -LiteralPath $path)) {
+            try { $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path -ErrorAction Stop).Hash } catch { }
+            try { $sig  = (Get-AuthenticodeSignature -LiteralPath $path -ErrorAction Stop).Status } catch { }
+        }
+        [pscustomobject]@{
+            ProcessId        = $p.ProcessId
+            ParentProcessId  = $p.ParentProcessId
+            Name             = $p.Name
+            ExecutablePath   = $path
+            SignatureStatus  = $sig
+            SHA256           = $hash
+            CommandLine      = $p.CommandLine
+        }
+    }
+
+    $rows | Export-Csv -NoTypeInformation -Encoding UTF8 -Path $out -Force
+} catch {
+    ("ERROR process-binaries: {0}" -f $_.Exception.Message) | Out-File (Join-Path $procDir "process-binaries.csv") -Encoding UTF8 -Force
 }
 
 # Services (quiet)
@@ -244,7 +276,7 @@ Safe-Text "RecentFiles" (Join-Path $persDir "recent-files.txt") {
     }
 }
 
-# Highlights (quick triage)
+# Highlights
 $hi = Join-Path $metaDir "highlights.txt"
 "Highlights (quick triage)" | Out-File $hi -Encoding UTF8 -Force
 "Generated: $(Get-Date -Format s)" | Out-File $hi -Append -Encoding UTF8
@@ -348,5 +380,3 @@ if ($Zip) {
 }
 
 Write-Info "Done"
-
-
