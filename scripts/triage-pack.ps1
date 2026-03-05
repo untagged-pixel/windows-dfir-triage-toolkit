@@ -110,7 +110,7 @@ try {
     ("ERROR processes: {0}" -f $_.Exception.Message) | Out-File (Join-Path $procDir "processes.csv") -Encoding UTF8 -Force
 }
 
-# Services (best-effort; non-admin may get PermissionDenied on some)
+# Services (quiet)
 try {
     Get-Service -ErrorAction SilentlyContinue | Sort-Object Status,Name |
         Select-Object Status,Name,DisplayName,StartType |
@@ -123,9 +123,7 @@ try {
 Safe-Text "ScheduledTasks" (Join-Path $persDir "scheduled-tasks.txt") {
     if (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue) {
         Get-ScheduledTask | Sort-Object TaskPath,TaskName | Select-Object TaskPath,TaskName,State,Author,Description | Format-Table -AutoSize
-    } else {
-        "Get-ScheduledTask not available."
-    }
+    } else { "Get-ScheduledTask not available." }
 }
 
 # Run keys
@@ -150,7 +148,6 @@ Safe-Text "ARP" (Join-Path $netDir "arp.txt") { arp -a }
 Safe-Text "DNSCache" (Join-Path $netDir "dns_cache.txt") { ipconfig /displaydns }
 Safe-Text "Netstat" (Join-Path $netDir "netstat_abno.txt") { netstat -abno }
 
-# Modern TCP connections
 try {
     if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
         Get-NetTCPConnection |
@@ -216,6 +213,29 @@ if (Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue) {
         Format-Table -AutoSize | Out-String |
         Out-File $hi -Append -Encoding UTF8
     "" | Out-File $hi -Append -Encoding UTF8
+
+    "Suspicious outbound candidates (uncommon ports, non-private IP):" | Out-File $hi -Append -Encoding UTF8
+    $commonPorts = @(80,443,53,123,22,3389,389,636,445,139,5985,5986)
+
+    $conns = Get-NetTCPConnection | Where-Object {
+        $_.State -eq "Established" -and
+        $_.RemoteAddress -notin @("127.0.0.1","::1","0.0.0.0","::") -and
+        $_.RemoteAddress -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)' -and
+        $_.RemoteAddress -notmatch '^169\.254\.' -and
+        ($commonPorts -notcontains $_.RemotePort)
+    }
+
+    if ($conns) {
+        $conns |
+            Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort,OwningProcess |
+            Sort-Object RemotePort, RemoteAddress |
+            Select-Object -First 50 |
+            Format-Table -AutoSize | Out-String |
+            Out-File $hi -Append -Encoding UTF8
+    } else {
+        "(none)" | Out-File $hi -Append -Encoding UTF8
+    }
+    "" | Out-File $hi -Append -Encoding UTF8
 }
 
 "Event hits (last $Hours hours):" | Out-File $hi -Append -Encoding UTF8
@@ -256,7 +276,7 @@ foreach ($ln in @("Security","System","Application")) {
     }
 }
 
-# Hash inventory (exclude the destination file to avoid self-lock)
+# Hash inventory (exclude destination file)
 Write-Info "Hashing collected files"
 try {
     $hashOut = Join-Path $metaDir "sha256.csv"
@@ -282,4 +302,3 @@ if ($Zip) {
 }
 
 Write-Info "Done"
-
