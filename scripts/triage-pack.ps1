@@ -14,7 +14,8 @@ param(
     [string]$OutDir = "C:\Lab\triage",
     [ValidateRange(1,168)]
     [int]$Hours = 24,
-    [switch]$Zip
+    [switch]$Zip,
+    [string]$CaseId = ""
 )
 
 Set-StrictMode -Version Latest
@@ -50,9 +51,11 @@ function Safe-Text {
 
 $hostName = $env:COMPUTERNAME
 $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
-$root = Join-Path $OutDir ("{0}_{1}" -f $hostName, $stamp)
-
-$metaDir = Join-Path $root "meta"
+if ([string]::IsNullOrWhiteSpace($CaseId)) {
+    $root = Join-Path $OutDir ("{0}_{1}" -f $hostName, $stamp)
+} else {
+    $root = Join-Path $OutDir ("{0}_{1}_{2}" -f $CaseId, $hostName, $stamp)
+}$metaDir = Join-Path $root "meta"
 $sysDir  = Join-Path $root "system"
 $netDir  = Join-Path $root "network"
 $evtDir  = Join-Path $root "events"
@@ -87,6 +90,49 @@ LookbackHours: $Hours
 Since: $($since.ToString("s"))
 "@ | Out-File (Join-Path $metaDir "run-info.txt") -Encoding UTF8 -Force
 
+# Case notes template (lab/IR workflow)
+$caseNotes = Join-Path $metaDir "case-notes.md"
+if (!(Test-Path $caseNotes)) {
+@"
+# Case Notes
+
+Case ID: $CaseId
+Host: $hostName
+Collected: $(Get-Date -Format s)
+Lookback: last $Hours hours (since $($since.ToString("s")))
+
+## Reported Symptom / Alert
+- 
+
+## Initial Hypothesis
+- 
+
+## Triage Actions Performed
+- Ran triage-pack.ps1 and collected evidence bundle
+
+## High-Signal Findings
+From meta\highlights.txt:
+- 
+
+## Timeline (UTC/local as used)
+- 
+
+## Scope / Impact
+- 
+
+## Containment / Mitigation Actions
+- 
+
+## Escalation Decision
+- [ ] Escalate
+- [ ] Close as benign
+- [ ] Needs more data
+
+## Evidence
+- Bundle path: $root
+- ZIP (if created): $($root + ".zip")
+"@ | Set-Content -Path $caseNotes -Encoding UTF8
+}
 # System identity and OS info
 Safe-Text "systeminfo" (Join-Path $sysDir "systeminfo.txt") { systeminfo }
 Safe-Text "Get-ComputerInfo" (Join-Path $sysDir "computerinfo.txt") { Get-ComputerInfo | Format-List * }
@@ -302,3 +348,5 @@ if ($Zip) {
 }
 
 Write-Info "Done"
+
+
