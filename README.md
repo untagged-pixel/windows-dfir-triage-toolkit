@@ -77,75 +77,21 @@ flowchart TD
 ### `scripts/triage-pack.ps1`
 Primary endpoint triage collector.
 
-Collects:
-
-- running processes
-- binary hashes and signatures
-- services
-- scheduled tasks
-- run-key persistence
-- network connections
-- DNS cache
-- firewall profiles
-- Windows event logs
-- recent filesystem activity
-
-Creates investigation artifacts including:
-
-```text
-meta/highlights.txt
-meta/timeline.csv
-meta/intel-todo.txt
-meta/mitre-hints.txt
-meta/case-notes.md
-meta/sha256.csv
-```
-
 ### `scripts/triage-plus-ioc.ps1`
-Wrapper script that:
-
-1. Runs triage collection
-2. Loads IOC list
-3. Scans artifacts for matches
-
-Produces:
-
-```text
-meta/ioc-hits.txt
-```
-
-Supported IOC types:
-
-```text
-ip:
-domain:
-hash:
-filename:
-text:
-```
+Wrapper script that runs triage collection and scans the resulting bundle for IOC matches.
 
 ### `scripts/soc-tools.ps1`
 Interactive menu launcher for the toolkit.
 
-Provides quick access to:
-
-- triage collection
-- IOC scanning
-- investigation artifacts
-- Git workflow helpers
+### `scripts/all-in-one-lab-toolkit.ps1`
+Single entry point for setup, execution, and git workflow.
 
 ## Example Usage
 
-Run triage collection:
-
 ```powershell
-.\triage-pack.ps1 -Hours 24 -Zip -CaseId IR-20260306-001 -BrowserArtifacts
-```
-
-Run triage + IOC scanning:
-
-```powershell
-.\triage-plus-ioc.ps1 -Zip -BrowserArtifacts -IocFile C:\Lab\iocs.txt
+.\scripts\all-in-one-lab-toolkit.ps1 -RunTriage -Zip -BrowserArtifacts
+.\scripts\all-in-one-lab-toolkit.ps1 -RunIoc -Zip -BrowserArtifacts -IocFile .\sample-iocs.txt
+.\scripts\all-in-one-lab-toolkit.ps1 -SetupDocs -CreateSampleIocs
 ```
 
 ## Evidence Bundle Structure
@@ -173,19 +119,6 @@ browser\
 6. Review `ioc-hits.txt`
 7. Document findings in `case-notes.md`
 8. Escalate or close investigation
-
-## Purpose
-
-This project simulates real SOC and DFIR triage workflows using PowerShell automation and structured artifact collection.
-
-It demonstrates:
-
-- incident triage automation
-- PowerShell engineering
-- DFIR artifact collection design
-- IOC scanning workflows
-- investigation documentation practices
-- Git-tracked tooling development
 
 ## Documentation
 

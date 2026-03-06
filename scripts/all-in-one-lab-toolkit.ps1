@@ -64,6 +64,19 @@ function Open-IfExists([string]$Path) {
     if (Test-Path $Path) { notepad $Path }
 }
 
+
+function Get-SupportedParamsFromScript {
+    param([Parameter(Mandatory=$true)][string]$ScriptPath)
+
+    if (!(Test-Path $ScriptPath)) { return @{} }
+
+    try {
+        $cmd = Get-Command $ScriptPath -ErrorAction Stop
+        return $cmd.Parameters
+    } catch {
+        return @{}
+    }
+}
 function Write-Docs {
     Ensure-Dir (Get-DocsDir)
 
@@ -296,12 +309,14 @@ function Run-Triage {
     if (!(Test-Path $scriptPath)) { throw "Missing script: $scriptPath" }
     if (-not $CaseId) { $script:CaseId = New-CaseId }
 
-    $params = @{
-        OutDir = "C:\Lab\triage"
-        Hours  = $Hours
-        CaseId = $CaseId
-    }
-    if ($Zip) { $params.Zip = $true }
+    $supported = Get-SupportedParamsFromScript -ScriptPath $scriptPath
+    $params = @{}
+
+    if ($supported.ContainsKey("OutDir")) { $params.OutDir = "C:\Lab\triage" }
+    if ($supported.ContainsKey("Hours")) { $params.Hours = $Hours }
+    if ($supported.ContainsKey("CaseId")) { $params.CaseId = $CaseId }
+    if ($Zip -and $supported.ContainsKey("Zip")) { $params.Zip = $true }
+    if ($BrowserArtifacts -and $supported.ContainsKey("BrowserArtifacts")) { $params.BrowserArtifacts = $true }
 
     Write-Info "Running triage-pack.ps1"
     & $scriptPath @params
@@ -312,14 +327,16 @@ function Run-IocScan {
     if (!(Test-Path $scriptPath)) { throw "Missing script: $scriptPath" }
     if (-not $CaseId) { $script:CaseId = New-CaseId }
 
-    $params = @{
-        TriageScript = (Join-Path (Get-ScriptsDir) "triage-pack.ps1")
-        OutDir       = "C:\Lab\triage"
-        Hours        = $Hours
-        CaseId       = $CaseId
-    }
-    if ($Zip) { $params.Zip = $true }
-    if ($IocFile) { $params.IocFile = $IocFile }
+    $supported = Get-SupportedParamsFromScript -ScriptPath $scriptPath
+    $params = @{}
+
+    if ($supported.ContainsKey("TriageScript")) { $params.TriageScript = (Join-Path (Get-ScriptsDir) "triage-pack.ps1") }
+    if ($supported.ContainsKey("OutDir")) { $params.OutDir = "C:\Lab\triage" }
+    if ($supported.ContainsKey("Hours")) { $params.Hours = $Hours }
+    if ($supported.ContainsKey("CaseId")) { $params.CaseId = $CaseId }
+    if ($Zip -and $supported.ContainsKey("Zip")) { $params.Zip = $true }
+    if ($BrowserArtifacts -and $supported.ContainsKey("BrowserArtifacts")) { $params.BrowserArtifacts = $true }
+    if ($IocFile -and $supported.ContainsKey("IocFile")) { $params.IocFile = $IocFile }
 
     Write-Info "Running triage-plus-ioc.ps1"
     & $scriptPath @params
@@ -418,4 +435,5 @@ if ($RunTriage) { Run-Triage }
 if ($RunIoc) { Run-IocScan }
 if ($OpenLatest) { Open-LatestArtifacts }
 if ($GitQuick) { Git-Quick }
+
 

@@ -1,0 +1,5 @@
+﻿# Example IOC list
+ip:8.8.8.8
+domain:example.com
+text:powershell -enc
+filename:evil.ps1
