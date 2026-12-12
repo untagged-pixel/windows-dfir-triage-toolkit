@@ -7,15 +7,15 @@ This project automates endpoint evidence collection, generates investigation-rea
 ## At a Glance
 
 User runs tool  
-â†“  
+↓  
 Endpoint artifacts collected  
-â†“  
+↓  
 Evidence bundle created  
-â†“  
+↓  
 IOC + heuristic analysis  
-â†“  
+↓  
 Investigation outputs generated  
-â†“  
+↓  
 Case notes written  
 
 ## Architecture Diagram
